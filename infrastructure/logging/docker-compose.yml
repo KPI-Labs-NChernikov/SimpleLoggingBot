@@ -3,6 +3,7 @@ services:
     build: ./fluentd
     volumes:
       - ./fluentd/conf:/fluentd/etc
+      - ./logs:/logs
     depends_on:
       # Launch fluentd after that elasticsearch is ready to connect
       elasticsearch:
