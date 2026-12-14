@@ -1,0 +1,27 @@
+# .NET build output
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+.vs/
+TestResults/
+*.nupkg
+
+# JetBrains Rider
+*.DotSettings.user
+.idea/
+
+# VS Code
+.vscode/
+
+# Local secrets / environment
+.env
+*.env
+appsettings.*.local.json
+
+# Fluentd file store output (mounted from infrastructure/logging/logs)
+infrastructure/logging/logs/
+
+# OS
+.DS_Store
+Thumbs.db
