@@ -55,12 +55,16 @@ public sealed class BotService(ITelegramBotClient bot, ILogger<BotService> logge
         using var scope = logger.BeginScope("(UpdateId: {UpdateId}; UserId: {UserId}; ChatId: {ChatId}): ",
             update.Id, msg.From?.Id, msg.Chat.Id);
 
+        // Commands for this bot are handled (and logged by their handlers if needed), not logged as messages.
+        if (TryParseCommand(msg.Text, out var command, out var args))
+        {
+            await HandleCommandAsync(msg, command, args, cancellationToken);
+            return;
+        }
+
         logger.LogInformation(
             "Message {MessageId} from @{Username}: {Text}",
             msg.Id,  msg.From?.Username, msg.Text ?? msg.Caption);
-
-        if (TryParseCommand(msg.Text, out var command, out var args))
-            await HandleCommandAsync(msg, command, args, cancellationToken);
     }
 
     public async Task HandleErrorAsync(ITelegramBotClient botClient, Exception exception, HandleErrorSource source,
@@ -83,10 +87,18 @@ public sealed class BotService(ITelegramBotClient bot, ILogger<BotService> logge
         "/warn" => ReplyToLogLevelAsync(msg, LogLevel.Warning, args, ct),
         "/error" => ReplyToLogLevelAsync(msg, LogLevel.Error, args, ct),
         "/critical" => ReplyToLogLevelAsync(msg, LogLevel.Critical, args, ct),
-        // In groups a bare /foo may be meant for another bot, so stay quiet there.
-        _ when msg.Chat.Type == ChatType.Private => ReplyAsync(msg, $"Unknown command {command}. See /help", ct),
-        _ => Task.CompletedTask,
+        _ => HandleUnknownCommandAsync(msg, command, ct),
     };
+
+    private Task HandleUnknownCommandAsync(Message msg, string command, CancellationToken ct)
+    {
+        logger.LogInformation("Unknown command {Command}", command);
+
+        // In groups a bare /foo may be meant for another bot, so stay quiet there.
+        return msg.Chat.Type == ChatType.Private
+            ? ReplyAsync(msg, $"Unknown command {command}. See /help", ct)
+            : Task.CompletedTask;
+    }
 
     private Task OnStartAsync(Message msg, string payload, CancellationToken ct)
     {
