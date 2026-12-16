@@ -5,7 +5,7 @@ using Microsoft.Extensions.Options;
 using SimpleLoggingBot;
 using Telegram.Bot;
 
-var builder = Host.CreateApplicationBuilder(args);
+var builder = WebApplication.CreateBuilder(args);
 
 // Keep non-ASCII text (e.g. Cyrillic) readable in JSON instead of \uXXXX escapes.
 builder.Services.Configure<JsonConsoleFormatterOptions>(o =>
@@ -22,10 +22,10 @@ builder.Services.AddSingleton<ITelegramBotClient>(sp =>
 
 builder.Services.AddHostedService<BotService>();
 
-var host = builder.Build();
+var app = builder.Build();
 try
 {
-    await host.RunAsync();
+    await app.RunAsync();
     return 0;
 }
 catch

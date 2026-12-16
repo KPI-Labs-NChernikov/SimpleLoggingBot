@@ -3,6 +3,8 @@ services:
     build: src/SimpleLoggingBot
     environment:
       Telegram__BotToken: ${BOT_TOKEN:?Set BOT_TOKEN in .env or the environment}
+    ports:
+      - "8080:8080"
     restart: unless-stopped
     logging:
       # The Docker daemon (not the container) connects to Fluentd, so it uses the published host port.
