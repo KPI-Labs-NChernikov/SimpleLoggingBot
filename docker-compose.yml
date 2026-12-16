@@ -5,6 +5,10 @@ services:
       Telegram__BotToken: ${BOT_TOKEN:?Set BOT_TOKEN in .env or the environment}
     ports:
       - "8080:8080"
+    networks:
+      - default
+      # Shared with the monitoring stack so Prometheus can scrape bot:8080 directly.
+      - monitoring
     restart: unless-stopped
     logging:
       # The Docker daemon (not the container) connects to Fluentd, so it uses the published host port.
@@ -14,3 +18,9 @@ services:
         # Buffer and retry instead of failing container start while Fluentd is not up yet.
         fluentd-async: "true"
         tag: app.simpleloggingbot
+
+networks:
+  monitoring:
+    # Created once outside Compose (`docker network create monitoring`), so stacks from
+    # different compose projects can join it regardless of which one starts first.
+    external: true
