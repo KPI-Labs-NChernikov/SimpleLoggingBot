@@ -6,9 +6,11 @@ services:
     ports:
       - "8080:8080"
     networks:
-      - default
-      # Shared with the monitoring stack so Prometheus can scrape bot:8080 directly.
-      - monitoring
+      default:
+      # Shared with the monitoring stack so Prometheus can scrape simpleloggingbot:8080 directly.
+      monitoring:
+        # Unique name on the shared network; the plain service name "bot" could clash with other stacks.
+        aliases: [simpleloggingbot]
     restart: unless-stopped
     logging:
       # The Docker daemon (not the container) connects to Fluentd, so it uses the published host port.

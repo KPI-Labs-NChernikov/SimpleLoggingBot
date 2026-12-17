@@ -2,6 +2,8 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Console;
 using Microsoft.Extensions.Options;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
 using SimpleLoggingBot;
 using Telegram.Bot;
 
@@ -22,7 +24,20 @@ builder.Services.AddSingleton<ITelegramBotClient>(sp =>
 
 builder.Services.AddHostedService<BotService>();
 
+builder.Services.AddSingleton<IBotMetrics, BotMetrics>();
+builder.Services.AddOpenTelemetry()
+    // Shown as service_name on the target_info series. Falls back to the assembly name ("SimpleLoggingBot").
+    .ConfigureResource(r => r.AddService(
+        builder.Configuration["OpenTelemetry:ServiceName"] ?? builder.Environment.ApplicationName))
+    .WithMetrics(metrics => metrics
+        .AddMeter(BotMetrics.MeterName)
+        // Built into .NET: GC, memory, threads, exceptions; outgoing HTTP calls (i.e. the Telegram Bot API).
+        .AddMeter("System.Runtime", "System.Net.Http")
+        .AddPrometheusExporter());
+
 var app = builder.Build();
+
+app.MapPrometheusScrapingEndpoint();
 try
 {
     await app.RunAsync();

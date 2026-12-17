@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Telegram.Bot;
 using Telegram.Bot.Polling;
 using Telegram.Bot.Types;
@@ -6,7 +7,8 @@ using Telegram.Bot.Types.Enums;
 namespace SimpleLoggingBot;
 
 /// <summary>Receives updates via long polling (getUpdates), logs every message and answers commands.</summary>
-public sealed class BotService(ITelegramBotClient bot, ILogger<BotService> logger) : BackgroundService, IUpdateHandler
+public sealed class BotService(ITelegramBotClient bot, IBotMetrics metrics, ILogger<BotService> logger)
+    : BackgroundService, IUpdateHandler
 {
     private const string HelpText =
         """
@@ -50,6 +52,8 @@ public sealed class BotService(ITelegramBotClient bot, ILogger<BotService> logge
         if (update.Message is not { } msg)
             return;
 
+        var startedAt = Stopwatch.GetTimestamp();
+
         // Every log line written while handling this update (including command handlers) gets these fields:
         // Scopes[].UpdateId / UserId / ChatId in JSON, "=> Update ..." in the simple console format.
         using var scope = logger.BeginScope("(UpdateId: {UpdateId}; UserId: {UserId}; ChatId: {ChatId}): ",
@@ -58,37 +62,57 @@ public sealed class BotService(ITelegramBotClient bot, ILogger<BotService> logge
         // Commands for this bot are handled (and logged by their handlers if needed), not logged as messages.
         if (TryParseCommand(msg.Text, out var command, out var args))
         {
-            await HandleCommandAsync(msg, command, args, cancellationToken);
+            var isKnown = await HandleCommandAsync(msg, command, args, cancellationToken);
+            // Unknown commands are free-form user input, so they share one label value.
+            metrics.CommandHandled(isKnown ? command : "unknown", Stopwatch.GetElapsedTime(startedAt));
             return;
         }
 
-        logger.LogInformation(
-            "Message {MessageId} from @{Username}: {Text}",
-            msg.Id,  msg.From?.Username, msg.Text ?? msg.Caption);
+        await HandleMessageAsync(msg, cancellationToken);
+        metrics.MessageHandled(Stopwatch.GetElapsedTime(startedAt));
     }
 
     public async Task HandleErrorAsync(ITelegramBotClient botClient, Exception exception, HandleErrorSource source,
         CancellationToken cancellationToken)
     {
         logger.LogError(exception, "Polling error ({Source})", source);
+        metrics.ErrorOccurred(source);
 
         // Polling continues after this returns; don't hammer Telegram while e.g. the network is down.
         if (source is HandleErrorSource.PollingError)
             await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
     }
 
-    private Task HandleCommandAsync(Message msg, string command, string args, CancellationToken ct) => command switch
+    private Task HandleMessageAsync(Message msg, CancellationToken ct)
     {
-        "/start" => OnStartAsync(msg, args, ct),
-        "/help" => ReplyAsync(msg, HelpText, ct),
-        "/trace" => ReplyToLogLevelAsync(msg, LogLevel.Trace, args, ct),
-        "/debug" => ReplyToLogLevelAsync(msg, LogLevel.Debug, args, ct),
-        "/info" => ReplyToLogLevelAsync(msg, LogLevel.Information, args, ct),
-        "/warn" => ReplyToLogLevelAsync(msg, LogLevel.Warning, args, ct),
-        "/error" => ReplyToLogLevelAsync(msg, LogLevel.Error, args, ct),
-        "/critical" => ReplyToLogLevelAsync(msg, LogLevel.Critical, args, ct),
-        _ => HandleUnknownCommandAsync(msg, command, ct),
-    };
+        logger.LogInformation(
+            "Message {MessageId} from @{Username}: {Text}",
+            msg.Id,  msg.From?.Username, msg.Text ?? msg.Caption);
+        return TestDelay(100, () => ReplyAsync(msg, "Message received.", ct), ct);
+    }
+
+    /// <returns><c>false</c> if the command is not one this bot knows.</returns>
+    private async Task<bool> HandleCommandAsync(Message msg, string command, string args, CancellationToken ct)
+    {
+        Task? handled = command switch
+        {
+            "/start" => OnStartAsync(msg, args, ct),
+            "/help" => ReplyAsync(msg, HelpText, ct),
+            "/trace" => ReplyToLogLevelAsync(msg, LogLevel.Trace, args, ct),
+            "/debug" => ReplyToLogLevelAsync(msg, LogLevel.Debug, args, ct),
+            "/info" => ReplyToLogLevelAsync(msg, LogLevel.Information, args, ct),
+            "/warn" => TestDelay(Random.Shared.Next(100, 500),
+                () => ReplyToLogLevelAsync(msg, LogLevel.Warning, args, ct), ct),
+            "/error" => TestDelay(Random.Shared.Next(500, 1000),
+                () => ReplyToLogLevelAsync(msg, LogLevel.Error, args, ct), ct),
+            "/critical" => TestDelay(3000,
+                () => ReplyToLogLevelAsync(msg, LogLevel.Error, args, ct), ct),
+            _ => null,
+        };
+
+        await (handled ?? HandleUnknownCommandAsync(msg, command, ct));
+        return handled is not null;
+    }
 
     private Task HandleUnknownCommandAsync(Message msg, string command, CancellationToken ct)
     {
@@ -121,9 +145,18 @@ public sealed class BotService(ITelegramBotClient bot, ILogger<BotService> logge
         return ReplyAsync(msg, $"Logged at {level}", ct);
     }
 
+    /// <summary>
+    /// Testing: waits <paramref name="delayMs"/> before running <paramref name="action"/>,
+    /// to get a spread in bot_update_duration_seconds.
+    /// </summary>
+    private static async Task TestDelay(int delayMs, Func<Task> action, CancellationToken ct)
+    {
+        await Task.Delay(delayMs, ct);
+        await action();
+    }
+
     private Task ReplyAsync(Message msg, string text, CancellationToken ct) =>
         bot.SendMessage(msg.Chat.Id, text, cancellationToken: ct);
-
     /// <summary>
     /// Splits "/help@MyBot some args" into "/help" and "some args".
     /// Commands addressed to another bot in a group (/help@OtherBot) are not ours.
